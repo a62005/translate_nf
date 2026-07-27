@@ -1,8 +1,11 @@
 (function () {
-  console.log('[Netflix Dual Subtitles] Injected script active.');
+  console.log('[Netflix Dual Subtitles] Injected script active with Machine Translation fallback.');
 
   let currentTrackCues = [];
   let lastSessionId = null;
+  let isNativeEnglish = false;
+  const translationCache = new Map();
+  const pendingTranslations = new Set();
 
   function getPlayer() {
     try {
@@ -18,7 +21,7 @@
     }
   }
 
-  async function loadEnglishSubtitleTrack() {
+  async function loadSubtitleTrack() {
     const vp = getPlayer();
     if (!vp) return;
 
@@ -35,21 +38,27 @@
 
     lastSessionId = sessionId;
     currentTrackCues = [];
+    isNativeEnglish = false;
 
     const timedTextTracks = player.getTimedTextTrackList();
-    if (!timedTextTracks) return;
+    if (!timedTextTracks || timedTextTracks.length === 0) return;
 
-    const enTrack = timedTextTracks.find(t => t.bcp47 === 'en' || t.language === 'en' || (t.label && t.label.toLowerCase().includes('english')));
+    // 1. Try loading native English track
+    let targetTrack = timedTextTracks.find(t => t.bcp47 === 'en' || t.language === 'en' || (t.label && t.label.toLowerCase().includes('english')));
 
-    if (!enTrack) {
-      window.postMessage({ type: 'NF_DUAL_SUB_STATUS', status: 'NO_ENGLISH_TRACK' }, '*');
-      return;
+    if (targetTrack) {
+      isNativeEnglish = true;
+    } else {
+      // 2. Fallback: load currently active non-English subtitle track for real-time translation
+      isNativeEnglish = false;
+      const currentTrack = player.getTimedTextTrack();
+      targetTrack = currentTrack || timedTextTracks[0];
+      window.postMessage({ type: 'NF_DUAL_SUB_STATUS', status: 'USING_MACHINE_TRANSLATION' }, '*');
     }
 
-    // Request English track download URL
-    const trackDownloadUrls = enTrack.ttDownloadables;
-    if (!trackDownloadUrls) return;
+    if (!targetTrack || !targetTrack.ttDownloadables) return;
 
+    const trackDownloadUrls = targetTrack.ttDownloadables;
     const downloadableKey = Object.keys(trackDownloadUrls)[0];
     const downloadInfo = trackDownloadUrls[downloadableKey];
     if (!downloadInfo || !downloadInfo.urls) return;
@@ -63,7 +72,35 @@
       currentTrackCues = parseTimedText(data);
       window.postMessage({ type: 'NF_DUAL_SUB_STATUS', status: 'READY' }, '*');
     } catch (err) {
-      console.error('[Netflix Dual Subtitles] Failed to fetch English track:', err);
+      console.error('[Netflix Dual Subtitles] Failed to fetch subtitle track:', err);
+    }
+  }
+
+  async function translateToEnglish(text) {
+    if (!text || !text.trim()) return '';
+    const cleanText = text.trim();
+    if (translationCache.has(cleanText)) {
+      return translationCache.get(cleanText);
+    }
+
+    if (pendingTranslations.has(cleanText)) return '';
+    pendingTranslations.add(cleanText);
+
+    try {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(cleanText)}`;
+      const res = await fetch(url);
+      const data = await res.json();
+      let translated = '';
+      if (data && data[0]) {
+        translated = data[0].map(item => item[0]).join('');
+      }
+      translationCache.set(cleanText, translated);
+      pendingTranslations.delete(cleanText);
+      return translated;
+    } catch (e) {
+      console.error('[Netflix Dual Subtitles] Translation API error:', e);
+      pendingTranslations.delete(cleanText);
+      return cleanText;
     }
   }
 
@@ -73,7 +110,6 @@
       if (rawText.trim().startsWith('{')) {
         const json = JSON.parse(rawText);
         if (json.xml || json.tt) {
-          // JSON timedtext format parser
           const events = json.events || (json.tt && json.tt.body && json.tt.body.div && json.tt.body.div.p);
           if (Array.isArray(events)) {
             events.forEach(ev => {
@@ -87,7 +123,6 @@
           }
         }
       } else {
-        // XML / TTML parser
         const parser = new DOMParser();
         const xmlDoc = parser.parseFromString(rawText, 'text/xml');
         const pElements = xmlDoc.getElementsByTagName('p');
@@ -125,18 +160,35 @@
   }
 
   // Poll video element currentTime & sync subtitle cue
-  setInterval(() => {
-    loadEnglishSubtitleTrack();
+  setInterval(async () => {
+    loadSubtitleTrack();
     
     const video = document.querySelector('video');
-    if (!video || currentTrackCues.length === 0) return;
+    if (!video) return;
 
     const currentMs = video.currentTime * 1000;
-    const activeCue = currentTrackCues.find(c => currentMs >= c.start && currentMs <= c.end);
+    let textToDisplay = '';
+
+    if (currentTrackCues.length > 0) {
+      const activeCue = currentTrackCues.find(c => currentMs >= c.start && currentMs <= c.end);
+      if (activeCue && activeCue.text) {
+        if (isNativeEnglish) {
+          textToDisplay = activeCue.text;
+        } else {
+          textToDisplay = await translateToEnglish(activeCue.text);
+        }
+      }
+    } else {
+      // DOM fallback if track is not loaded
+      const domSub = document.querySelector('.player-timedtext');
+      if (domSub && domSub.textContent) {
+        textToDisplay = await translateToEnglish(domSub.textContent);
+      }
+    }
 
     window.postMessage({
       type: 'NF_DUAL_SUB_UPDATE',
-      text: activeCue ? activeCue.text : ''
+      text: textToDisplay || ''
     }, '*');
   }, 250);
 
