@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <title>Netflix Dual Subtitles</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="header">
+    <h2>Netflix 雙語字幕</h2>
+  </div>
+
+  <div class="form-group row">
+    <label for="enableToggle">啟用雙字幕</label>
+    <input type="checkbox" id="enableToggle" checked>
+  </div>
+
+  <div class="form-group">
+    <label for="positionSelect">顯示位置</label>
+    <select id="positionSelect">
+      <option value="below">原字幕下方</option>
+      <option value="above">原字幕上方</option>
+    </select>
+  </div>
+
+  <div class="form-group">
+    <label for="fontSizeInput">字體大小 (<span id="fontSizeVal">24</span>px)</label>
+    <input type="range" id="fontSizeInput" min="16" max="40" value="24">
+  </div>
+
+  <div class="form-group">
+    <label for="bgColorSelect">背景顏色</label>
+    <select id="bgColorSelect">
+      <option value="rgba(0,0,0,0.75)">半透明黑底</option>
+      <option value="rgba(0,0,0,1)">純黑底</option>
+      <option value="transparent">完全透明</option>
+    </select>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
