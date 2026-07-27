@@ -1,0 +1,29 @@
+#nf-dual-subtitle-container {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9999;
+  text-align: center;
+  pointer-events: none;
+  font-family: Netflix Sans, Helvetica Neue, Segoe UI, Roboto, sans-serif;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0px 1px 4px rgba(0, 0, 0, 0.9), 0px 0px 8px rgba(0, 0, 0, 0.9);
+  padding: 4px 12px;
+  border-radius: 4px;
+  white-space: pre-wrap;
+  max-width: 80%;
+  transition: all 0.2s ease-in-out;
+}
+
+#nf-dual-subtitle-container.position-below {
+  bottom: 12%;
+}
+
+#nf-dual-subtitle-container.position-above {
+  bottom: 24%;
+}
+
+#nf-dual-subtitle-container:empty {
+  display: none;
+}
