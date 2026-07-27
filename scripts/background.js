@@ -39,14 +39,13 @@ async function handlePrefetch(texts, targetLang) {
   if (!Array.isArray(texts) || texts.length === 0) return {};
   const uniqueTexts = Array.from(new Set(texts))
     .map(t => typeof t === 'string' ? t.trim() : '')
-    .filter(t => t.length > 0)
-    .slice(0, 150);
+    .filter(t => t.length > 0 && !translationCache.has(`${targetLang}:${t}`));
 
   if (uniqueTexts.length === 0) return {};
-  console.log(`[Netflix Dual Subtitles] Pre-fetching ${uniqueTexts.length} subtitle lines for 0ms delay playback...`);
+  console.log(`[Netflix Dual Subtitles] Pre-fetching ALL ${uniqueTexts.length} subtitle lines for 0ms playback...`);
 
   const resultMap = {};
-  const batchSize = 5;
+  const batchSize = 10;
   for (let i = 0; i < uniqueTexts.length; i += batchSize) {
     const chunk = uniqueTexts.slice(i, i + batchSize);
     await Promise.all(chunk.map(async (text) => {

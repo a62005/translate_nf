@@ -16,7 +16,7 @@ let isPendingTranslation = false;
 let injectedSubText = '';
 let lastInjectedTime = 0;
 
-console.log('[Netflix Dual Subtitles] Frame-perfect 0ms content script loaded.');
+console.log('[Netflix Dual Subtitles] Frame-perfect 0ms content script active (Stale Response Discarding Enabled).');
 
 function getBestMountTarget() {
   if (document.fullscreenElement) {
@@ -129,7 +129,7 @@ chrome.storage.onChanged.addListener((changes) => {
   localTranslationCache.clear();
 });
 
-// Synchronous 0ms translation display
+// Synchronous 0ms translation display & stale response discarding
 function translateText(text) {
   if (!text || !text.trim()) {
     if (lastOriginalText !== '') {
@@ -159,7 +159,7 @@ function translateText(text) {
     return;
   }
 
-  // 2. Network fallback if not yet in local cache
+  // 2. Network translation fallback
   isPendingTranslation = true;
 
   chrome.runtime.sendMessage(
@@ -169,6 +169,11 @@ function translateText(text) {
       targetLang: currentSettings.targetLang || 'zh-TW'
     },
     (response) => {
+      // DISCARD STALE RESPONSE: If original subtitle changed while request was in-flight, do NOT render stale text!
+      if (cleanText !== lastOriginalText) {
+        return;
+      }
+
       isPendingTranslation = false;
       if (chrome.runtime.lastError) {
         currentTranslatedText = cleanText;
@@ -323,7 +328,7 @@ window.addEventListener('message', (event) => {
                 localTranslationCache.set(orig, trans);
               }
             }
-            console.log(`[Netflix Dual Subtitles] Synchronous memory cache populated with ${Object.keys(response.cache).length} lines!`);
+            console.log(`[Netflix Dual Subtitles] Full synchronous memory cache populated with ${Object.keys(response.cache).length} lines!`);
           }
         }
       );
