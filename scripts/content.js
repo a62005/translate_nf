@@ -15,9 +15,8 @@ let currentTranslatedText = '';
 let isPendingTranslation = false;
 let injectedSubText = '';
 let lastInjectedTime = 0;
-let subtitleObserver = null;
 
-console.log('[Netflix Dual Subtitles] Content script loaded (True 0ms Latency Mode).');
+console.log('[Netflix Dual Subtitles] Frame-perfect 0ms content script loaded.');
 
 function getBestMountTarget() {
   if (document.fullscreenElement) {
@@ -127,7 +126,7 @@ chrome.storage.onChanged.addListener((changes) => {
   }
   applyOverlaySettings();
   lastOriginalText = '';
-  localTranslationCache.clear(); // Clear local cache on setting change
+  localTranslationCache.clear();
 });
 
 // Synchronous 0ms translation display
@@ -152,7 +151,7 @@ function translateText(text) {
 
   lastOriginalText = cleanText;
 
-  // 1. Instant 0ms synchronous lookup from content script local memory cache
+  // 1. Instant 0ms synchronous lookup from local memory cache
   if (localTranslationCache.has(cleanText)) {
     isPendingTranslation = false;
     currentTranslatedText = localTranslationCache.get(cleanText);
@@ -201,7 +200,7 @@ function updateOverlayText(text) {
   }
 }
 
-// Robust DOM subtitle scraper
+// Fast DOM subtitle scraper
 function scrapeDOMSubtitle() {
   const containers = document.querySelectorAll('[data-uia*="timedtext"]:not(#nf-dual-subtitle-container), [class*="timedtext"]:not(#nf-dual-subtitle-container)');
   if (!containers || containers.length === 0) return '';
@@ -290,26 +289,12 @@ function processSubtitles() {
   translateText('');
 }
 
-// Bind focused MutationObserver ONLY to native subtitle container (0% CPU impact, 0ms instant trigger)
-function attachSubtitleObserver() {
-  const target = document.querySelector('[data-uia*="timedtext"]:not(#nf-dual-subtitle-container), .player-timedtext:not(#nf-dual-subtitle-container)');
-  if (target && !subtitleObserver) {
-    subtitleObserver = new MutationObserver(() => {
-      processSubtitles();
-    });
-    subtitleObserver.observe(target, {
-      childList: true,
-      subtree: true,
-      characterData: true
-    });
-  }
-}
-
-// 50ms interval for fast sync & observer attachment
-setInterval(() => {
-  attachSubtitleObserver();
+// Frame-perfect requestAnimationFrame loop matching screen refresh rate (60fps)
+function frameLoop() {
   processSubtitles();
-}, 50);
+  requestAnimationFrame(frameLoop);
+}
+requestAnimationFrame(frameLoop);
 
 // Listen for main world injected script messages
 window.addEventListener('message', (event) => {
@@ -333,13 +318,12 @@ window.addEventListener('message', (event) => {
         },
         (response) => {
           if (response && response.success && response.cache) {
-            // Populate content script synchronous local memory cache
             for (let [orig, trans] of Object.entries(response.cache)) {
               if (orig && trans) {
                 localTranslationCache.set(orig, trans);
               }
             }
-            console.log(`[Netflix Dual Subtitles] Synchronous local memory cache populated with ${Object.keys(response.cache).length} pre-translated lines!`);
+            console.log(`[Netflix Dual Subtitles] Synchronous memory cache populated with ${Object.keys(response.cache).length} lines!`);
           }
         }
       );
