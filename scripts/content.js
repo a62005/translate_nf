@@ -7,13 +7,17 @@ let currentSettings = {
   bgColor: 'rgba(0,0,0,0.8)'
 };
 
+// Synchronous in-memory cache directly in Content Script (0ms latency lookup)
+const localTranslationCache = new Map();
+
 let lastOriginalText = '';
 let currentTranslatedText = '';
 let isPendingTranslation = false;
 let injectedSubText = '';
 let lastInjectedTime = 0;
+let subtitleObserver = null;
 
-console.log('[Netflix Dual Subtitles] Content script loaded (Zero-Delay Pre-fetch Mode).');
+console.log('[Netflix Dual Subtitles] Content script loaded (True 0ms Latency Mode).');
 
 function getBestMountTarget() {
   if (document.fullscreenElement) {
@@ -123,9 +127,10 @@ chrome.storage.onChanged.addListener((changes) => {
   }
   applyOverlaySettings();
   lastOriginalText = '';
+  localTranslationCache.clear(); // Clear local cache on setting change
 });
 
-// Instant zero-delay translation requester
+// Synchronous 0ms translation display
 function translateText(text) {
   if (!text || !text.trim()) {
     if (lastOriginalText !== '') {
@@ -146,6 +151,16 @@ function translateText(text) {
   }
 
   lastOriginalText = cleanText;
+
+  // 1. Instant 0ms synchronous lookup from content script local memory cache
+  if (localTranslationCache.has(cleanText)) {
+    isPendingTranslation = false;
+    currentTranslatedText = localTranslationCache.get(cleanText);
+    updateOverlayText(currentTranslatedText);
+    return;
+  }
+
+  // 2. Network fallback if not yet in local cache
   isPendingTranslation = true;
 
   chrome.runtime.sendMessage(
@@ -163,6 +178,7 @@ function translateText(text) {
       }
       if (response && response.success && response.translatedText) {
         currentTranslatedText = response.translatedText;
+        localTranslationCache.set(cleanText, response.translatedText);
         updateOverlayText(response.translatedText);
       } else {
         currentTranslatedText = cleanText;
@@ -243,8 +259,7 @@ function scrapeHTML5TextTrack() {
   return '';
 }
 
-// Ultra-fast 100ms polling loop with zero-delay playback
-setInterval(() => {
+function processSubtitles() {
   if (!currentSettings.enabled) {
     if (subtitleOverlay) subtitleOverlay.style.display = 'none';
     return;
@@ -273,7 +288,28 @@ setInterval(() => {
   }
 
   translateText('');
-}, 100);
+}
+
+// Bind focused MutationObserver ONLY to native subtitle container (0% CPU impact, 0ms instant trigger)
+function attachSubtitleObserver() {
+  const target = document.querySelector('[data-uia*="timedtext"]:not(#nf-dual-subtitle-container), .player-timedtext:not(#nf-dual-subtitle-container)');
+  if (target && !subtitleObserver) {
+    subtitleObserver = new MutationObserver(() => {
+      processSubtitles();
+    });
+    subtitleObserver.observe(target, {
+      childList: true,
+      subtree: true,
+      characterData: true
+    });
+  }
+}
+
+// 50ms interval for fast sync & observer attachment
+setInterval(() => {
+  attachSubtitleObserver();
+  processSubtitles();
+}, 50);
 
 // Listen for main world injected script messages
 window.addEventListener('message', (event) => {
@@ -289,11 +325,24 @@ window.addEventListener('message', (event) => {
     }
   } else if (event.data && event.data.type === 'NF_DUAL_SUB_PREFETCH') {
     if (Array.isArray(event.data.texts) && event.data.texts.length > 0) {
-      chrome.runtime.sendMessage({
-        action: 'prefetch',
-        texts: event.data.texts,
-        targetLang: currentSettings.targetLang || 'zh-TW'
-      });
+      chrome.runtime.sendMessage(
+        {
+          action: 'prefetch',
+          texts: event.data.texts,
+          targetLang: currentSettings.targetLang || 'zh-TW'
+        },
+        (response) => {
+          if (response && response.success && response.cache) {
+            // Populate content script synchronous local memory cache
+            for (let [orig, trans] of Object.entries(response.cache)) {
+              if (orig && trans) {
+                localTranslationCache.set(orig, trans);
+              }
+            }
+            console.log(`[Netflix Dual Subtitles] Synchronous local memory cache populated with ${Object.keys(response.cache).length} pre-translated lines!`);
+          }
+        }
+      );
     }
   }
 });

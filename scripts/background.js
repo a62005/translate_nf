@@ -28,27 +28,37 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   if (request.action === 'prefetch') {
-    handlePrefetch(request.texts, request.targetLang || 'zh-TW');
-    sendResponse({ success: true });
+    handlePrefetch(request.texts, request.targetLang || 'zh-TW')
+      .then((pretranslatedMap) => sendResponse({ success: true, cache: pretranslatedMap }))
+      .catch((err) => sendResponse({ success: false, cache: {} }));
     return true;
   }
 });
 
 async function handlePrefetch(texts, targetLang) {
-  if (!Array.isArray(texts) || texts.length === 0) return;
+  if (!Array.isArray(texts) || texts.length === 0) return {};
   const uniqueTexts = Array.from(new Set(texts))
     .map(t => typeof t === 'string' ? t.trim() : '')
-    .filter(t => t.length > 0 && !translationCache.has(`${targetLang}:${t}`))
-    .slice(0, 100);
+    .filter(t => t.length > 0)
+    .slice(0, 150);
 
-  if (uniqueTexts.length === 0) return;
+  if (uniqueTexts.length === 0) return {};
   console.log(`[Netflix Dual Subtitles] Pre-fetching ${uniqueTexts.length} subtitle lines for 0ms delay playback...`);
 
+  const resultMap = {};
   const batchSize = 5;
   for (let i = 0; i < uniqueTexts.length; i += batchSize) {
     const chunk = uniqueTexts.slice(i, i + batchSize);
-    await Promise.all(chunk.map(text => handleTranslate(text, targetLang).catch(() => {})));
+    await Promise.all(chunk.map(async (text) => {
+      try {
+        const trans = await handleTranslate(text, targetLang);
+        resultMap[text] = trans;
+      } catch (e) {
+        resultMap[text] = text;
+      }
+    }));
   }
+  return resultMap;
 }
 
 async function handleTranslate(text, targetLang) {
