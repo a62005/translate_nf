@@ -2,12 +2,13 @@
   "manifest_version": 3,
   "name": "Netflix Dual Subtitles",
   "version": "1.0.0",
-  "description": "Displays native English subtitles alongside original subtitles on Netflix.",
+  "description": "Displays translated dual subtitles on Netflix.",
   "permissions": [
     "storage"
   ],
   "host_permissions": [
-    "https://www.netflix.com/*"
+    "https://www.netflix.com/*",
+    "https://translate.googleapis.com/*"
   ],
   "background": {
     "service_worker": "scripts/background.js"
@@ -15,6 +16,7 @@
   "content_scripts": [
     {
       "matches": ["https://www.netflix.com/*"],
+      "css": ["styles/overlay.css"],
       "js": ["scripts/content.js"],
       "run_at": "document_end"
     }

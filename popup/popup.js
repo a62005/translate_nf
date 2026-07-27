@@ -1,13 +1,15 @@
 document.addEventListener('DOMContentLoaded', () => {
   const enableToggle = document.getElementById('enableToggle');
+  const targetLangSelect = document.getElementById('targetLangSelect');
   const positionSelect = document.getElementById('positionSelect');
   const fontSizeInput = document.getElementById('fontSizeInput');
   const fontSizeVal = document.getElementById('fontSizeVal');
   const bgColorSelect = document.getElementById('bgColorSelect');
 
   // Load saved settings from chrome.storage.sync
-  chrome.storage.sync.get(['enabled', 'position', 'fontSize', 'bgColor'], (items) => {
+  chrome.storage.sync.get(['enabled', 'targetLang', 'position', 'fontSize', 'bgColor'], (items) => {
     if (items.enabled !== undefined) enableToggle.checked = items.enabled;
+    if (items.targetLang) targetLangSelect.value = items.targetLang;
     if (items.position) positionSelect.value = items.position;
     if (items.fontSize) {
       fontSizeInput.value = items.fontSize;
@@ -19,6 +21,10 @@ document.addEventListener('DOMContentLoaded', () => {
   // Save settings when modified by user
   enableToggle.addEventListener('change', () => {
     chrome.storage.sync.set({ enabled: enableToggle.checked });
+  });
+
+  targetLangSelect.addEventListener('change', () => {
+    chrome.storage.sync.set({ targetLang: targetLangSelect.value });
   });
 
   positionSelect.addEventListener('change', () => {

@@ -1,11 +1,72 @@
 (function () {
-  console.log('[Netflix Dual Subtitles] Injected script active with Machine Translation fallback.');
+  console.log('[Netflix Dual Subtitles] Enhanced injected main world script active.');
 
   let currentTrackCues = [];
-  let lastSessionId = null;
-  let isNativeEnglish = false;
-  const translationCache = new Map();
-  const pendingTranslations = new Set();
+
+  // Intercept fetch & XHR to capture Netflix timedtext subtitle files
+  const originalFetch = window.fetch;
+  window.fetch = async function (...args) {
+    const response = await originalFetch.apply(this, args);
+    try {
+      const url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url ? args[0].url : '');
+      if (url && isPossibleSubtitleUrl(url)) {
+        const clone = response.clone();
+        clone.text().then(text => {
+          const cues = parseTimedText(text);
+          if (cues && cues.length > 0) {
+            currentTrackCues = cues;
+            console.log('[Netflix Dual Subtitles] Captured fetch subtitle track with ' + cues.length + ' cues.');
+            sendPrefetchSignal(cues);
+          }
+        }).catch(() => {});
+      }
+    } catch (e) {}
+    return response;
+  };
+
+  const originalXhrOpen = XMLHttpRequest.prototype.open;
+  const originalXhrSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    this._url = url;
+    return originalXhrOpen.call(this, method, url, ...rest);
+  };
+
+  XMLHttpRequest.prototype.send = function (...args) {
+    this.addEventListener('load', function () {
+      try {
+        if (this._url && isPossibleSubtitleUrl(this._url) && this.responseText) {
+          const cues = parseTimedText(this.responseText);
+          if (cues && cues.length > 0) {
+            currentTrackCues = cues;
+            console.log('[Netflix Dual Subtitles] Captured XHR subtitle track with ' + cues.length + ' cues.');
+            sendPrefetchSignal(cues);
+          }
+        }
+      } catch (e) {}
+    });
+    return originalXhrSend.apply(this, args);
+  };
+
+  function sendPrefetchSignal(cues) {
+    if (!cues || cues.length === 0) return;
+    const texts = cues.map(c => c.text).filter(Boolean);
+    window.postMessage({
+      type: 'NF_DUAL_SUB_PREFETCH',
+      texts: texts
+    }, '*');
+  }
+
+  function isPossibleSubtitleUrl(url) {
+    const lower = url.toLowerCase();
+    return lower.includes('timedtext') ||
+           lower.includes('/?o=') ||
+           lower.includes('.xml') ||
+           lower.includes('.vtt') ||
+           lower.includes('nflxso') ||
+           lower.includes('dfxp') ||
+           lower.includes('bifs') ||
+           lower.includes('/range/');
+  }
 
   function getPlayer() {
     try {
@@ -21,121 +82,92 @@
     }
   }
 
-  async function loadSubtitleTrack() {
+  async function tryLoadPlayerTrack() {
+    if (currentTrackCues.length > 0) return;
     const vp = getPlayer();
     if (!vp) return;
-
-    const sessionIds = vp.getAllPlayerSessionIds();
-    if (!sessionIds || sessionIds.length === 0) return;
-    
-    const sessionId = sessionIds[sessionIds.length - 1];
-    const player = vp.getVideoPlayerBySessionId(sessionId);
-    if (!player) return;
-
-    if (sessionId === lastSessionId && currentTrackCues.length > 0) {
-      return; // Already loaded for this session
-    }
-
-    lastSessionId = sessionId;
-    currentTrackCues = [];
-    isNativeEnglish = false;
-
-    const timedTextTracks = player.getTimedTextTrackList();
-    if (!timedTextTracks || timedTextTracks.length === 0) return;
-
-    // 1. Try loading native English track
-    let targetTrack = timedTextTracks.find(t => t.bcp47 === 'en' || t.language === 'en' || (t.label && t.label.toLowerCase().includes('english')));
-
-    if (targetTrack) {
-      isNativeEnglish = true;
-    } else {
-      // 2. Fallback: load currently active non-English subtitle track for real-time translation
-      isNativeEnglish = false;
-      const currentTrack = player.getTimedTextTrack();
-      targetTrack = currentTrack || timedTextTracks[0];
-      window.postMessage({ type: 'NF_DUAL_SUB_STATUS', status: 'USING_MACHINE_TRANSLATION' }, '*');
-    }
-
-    if (!targetTrack || !targetTrack.ttDownloadables) return;
-
-    const trackDownloadUrls = targetTrack.ttDownloadables;
-    const downloadableKey = Object.keys(trackDownloadUrls)[0];
-    const downloadInfo = trackDownloadUrls[downloadableKey];
-    if (!downloadInfo || !downloadInfo.urls) return;
-
-    const urlKeys = Object.keys(downloadInfo.urls);
-    const xmlOrJsonUrl = downloadInfo.urls[urlKeys[0]];
-
     try {
-      const res = await fetch(xmlOrJsonUrl);
-      const data = await res.text();
-      currentTrackCues = parseTimedText(data);
-      window.postMessage({ type: 'NF_DUAL_SUB_STATUS', status: 'READY' }, '*');
-    } catch (err) {
-      console.error('[Netflix Dual Subtitles] Failed to fetch subtitle track:', err);
-    }
-  }
+      const sessionIds = vp.getAllPlayerSessionIds();
+      if (!sessionIds || sessionIds.length === 0) return;
+      const player = vp.getVideoPlayerBySessionId(sessionIds[sessionIds.length - 1]);
+      if (!player) return;
 
-  async function translateToEnglish(text) {
-    if (!text || !text.trim()) return '';
-    const cleanText = text.trim();
-    if (translationCache.has(cleanText)) {
-      return translationCache.get(cleanText);
-    }
+      const timedTextTracks = player.getTimedTextTrackList();
+      if (!timedTextTracks || timedTextTracks.length === 0) return;
+      const targetTrack = player.getTimedTextTrack() || timedTextTracks[0];
+      if (!targetTrack || !targetTrack.ttDownloadables) return;
 
-    if (pendingTranslations.has(cleanText)) return '';
-    pendingTranslations.add(cleanText);
+      const downloadableKey = Object.keys(targetTrack.ttDownloadables)[0];
+      const downloadInfo = targetTrack.ttDownloadables[downloadableKey];
+      if (!downloadInfo || !downloadInfo.urls) return;
 
-    try {
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(cleanText)}`;
-      const res = await fetch(url);
-      const data = await res.json();
-      let translated = '';
-      if (data && data[0]) {
-        translated = data[0].map(item => item[0]).join('');
+      const urlKeys = Object.keys(downloadInfo.urls);
+      const xmlOrJsonUrl = downloadInfo.urls[urlKeys[0]];
+      if (xmlOrJsonUrl) {
+        const res = await originalFetch(xmlOrJsonUrl);
+        const data = await res.text();
+        const cues = parseTimedText(data);
+        if (cues.length > 0) {
+          currentTrackCues = cues;
+          sendPrefetchSignal(cues);
+        }
       }
-      translationCache.set(cleanText, translated);
-      pendingTranslations.delete(cleanText);
-      return translated;
-    } catch (e) {
-      console.error('[Netflix Dual Subtitles] Translation API error:', e);
-      pendingTranslations.delete(cleanText);
-      return cleanText;
-    }
+    } catch (err) {}
   }
 
   function parseTimedText(rawText) {
     const cues = [];
+    if (!rawText || typeof rawText !== 'string') return cues;
     try {
-      if (rawText.trim().startsWith('{')) {
-        const json = JSON.parse(rawText);
-        if (json.xml || json.tt) {
-          const events = json.events || (json.tt && json.tt.body && json.tt.body.div && json.tt.body.div.p);
-          if (Array.isArray(events)) {
-            events.forEach(ev => {
-              if (ev.sements) {
-                const text = ev.sements.map(s => s.value).join('');
-                cues.push({ start: ev.tStartMs, end: ev.tStartMs + ev.dDurationMs, text });
-              } else if (ev.text) {
-                cues.push({ start: ev.tStartMs, end: ev.tStartMs + ev.dDurationMs, text: ev.text });
-              }
-            });
-          }
+      const trimmed = rawText.trim();
+      if (trimmed.startsWith('{')) {
+        const json = JSON.parse(trimmed);
+        const events = json.events || (json.tt && json.tt.body && json.tt.body.div && json.tt.body.div.p);
+        if (Array.isArray(events)) {
+          events.forEach(ev => {
+            let text = '';
+            if (ev.sements && Array.isArray(ev.sements)) {
+              text = ev.sements.map(s => s.value || s.text || '').join('');
+            } else if (ev.segments && Array.isArray(ev.segments)) {
+              text = ev.segments.map(s => s.value || s.text || '').join('');
+            } else if (typeof ev.text === 'string') {
+              text = ev.text;
+            }
+            if (text && ev.tStartMs !== undefined) {
+              const dur = ev.dDurationMs || 3000;
+              cues.push({ start: ev.tStartMs, end: ev.tStartMs + dur, text: text.trim() });
+            }
+          });
         }
-      } else {
+      } else if (trimmed.includes('<tt') || trimmed.includes('<p') || trimmed.includes('xmlns')) {
         const parser = new DOMParser();
-        const xmlDoc = parser.parseFromString(rawText, 'text/xml');
+        const xmlDoc = parser.parseFromString(trimmed, 'text/xml');
         const pElements = xmlDoc.getElementsByTagName('p');
         for (let p of pElements) {
           const beginStr = p.getAttribute('begin');
           const endStr = p.getAttribute('end');
           const text = p.textContent;
-          if (beginStr && endStr && text) {
-            cues.push({
-              start: parseTimeToMs(beginStr),
-              end: parseTimeToMs(endStr),
-              text: text.trim()
-            });
+          if (beginStr && text && text.trim()) {
+            const start = parseTimeToMs(beginStr);
+            const end = endStr ? parseTimeToMs(endStr) : start + 3000;
+            cues.push({ start, end, text: text.trim() });
+          }
+        }
+      } else if (trimmed.startsWith('WEBVTT') || trimmed.includes('-->')) {
+        const lines = trimmed.split('\n');
+        let currentCue = null;
+        for (let line of lines) {
+          line = line.trim();
+          if (line.includes('-->')) {
+            const parts = line.split('-->');
+            currentCue = {
+              start: parseTimeToMs(parts[0].trim()),
+              end: parseTimeToMs(parts[1].trim()),
+              text: ''
+            };
+            cues.push(currentCue);
+          } else if (currentCue && line && !line.startsWith('WEBVTT') && !/^\d+$/.test(line)) {
+            currentCue.text += (currentCue.text ? ' ' : '') + line;
           }
         }
       }
@@ -159,37 +191,20 @@
     return 0;
   }
 
-  // Poll video element currentTime & sync subtitle cue
-  setInterval(async () => {
-    loadSubtitleTrack();
-    
+  // Fast 100ms interval for sync
+  setInterval(() => {
+    tryLoadPlayerTrack();
+
     const video = document.querySelector('video');
-    if (!video) return;
+    if (!video || currentTrackCues.length === 0) return;
 
     const currentMs = video.currentTime * 1000;
-    let textToDisplay = '';
-
-    if (currentTrackCues.length > 0) {
-      const activeCue = currentTrackCues.find(c => currentMs >= c.start && currentMs <= c.end);
-      if (activeCue && activeCue.text) {
-        if (isNativeEnglish) {
-          textToDisplay = activeCue.text;
-        } else {
-          textToDisplay = await translateToEnglish(activeCue.text);
-        }
-      }
-    } else {
-      // DOM fallback if track is not loaded
-      const domSub = document.querySelector('.player-timedtext');
-      if (domSub && domSub.textContent) {
-        textToDisplay = await translateToEnglish(domSub.textContent);
-      }
-    }
+    const activeCue = currentTrackCues.find(c => currentMs >= c.start && currentMs <= c.end);
 
     window.postMessage({
       type: 'NF_DUAL_SUB_UPDATE',
-      text: textToDisplay || ''
+      text: activeCue ? activeCue.text : ''
     }, '*');
-  }, 250);
+  }, 100);
 
 })();

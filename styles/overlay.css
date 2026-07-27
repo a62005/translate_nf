@@ -1,29 +1,32 @@
 #nf-dual-subtitle-container {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 9999;
-  text-align: center;
-  pointer-events: none;
-  font-family: Netflix Sans, Helvetica Neue, Segoe UI, Roboto, sans-serif;
-  font-weight: 600;
-  color: #ffffff;
-  text-shadow: 0px 1px 4px rgba(0, 0, 0, 0.9), 0px 0px 8px rgba(0, 0, 0, 0.9);
-  padding: 4px 12px;
-  border-radius: 4px;
-  white-space: pre-wrap;
-  max-width: 80%;
-  transition: all 0.2s ease-in-out;
+  position: absolute !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  z-index: 2147483647 !important;
+  text-align: center !important;
+  pointer-events: none !important;
+  font-family: 'Netflix Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif !important;
+  font-weight: 700 !important;
+  color: #ffffff !important;
+  text-shadow: 0px 2px 6px rgba(0, 0, 0, 0.95), 0px 0px 10px rgba(0, 0, 0, 0.9) !important;
+  padding: 6px 16px !important;
+  border-radius: 6px !important;
+  white-space: pre-wrap !important;
+  max-width: 85% !important;
+  word-break: break-word !important;
+  line-height: 1.4 !important;
+  transition: bottom 0.2s ease-in-out, font-size 0.1s ease !important;
+  box-sizing: border-box !important;
 }
 
 #nf-dual-subtitle-container.position-below {
-  bottom: 12%;
+  bottom: 4% !important;
 }
 
 #nf-dual-subtitle-container.position-above {
-  bottom: 24%;
+  bottom: 24% !important;
 }
 
 #nf-dual-subtitle-container:empty {
-  display: none;
+  display: none !important;
 }
